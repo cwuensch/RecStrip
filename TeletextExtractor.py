@@ -9,17 +9,15 @@
 
 import os, sys, glob, csv, re, gzip
 
-try:
-    # windows
-    import msvcrt
-except ImportError:
-    msvcrt = None
-    import errno
-    import fcntl
-    import os
-    import sys
-    import termios
-    import tty
+if sys.platform == "win32":
+  import msvcrt
+else:
+  msvcrt = None
+  import fcntl
+  import errno
+  import termios
+  import tty
+  old_term = termios.tcgetattr(sys.stdin)
 
 colors = {
   '●':30, '◐':31, '◑':32, '◒':33, '◓':34, '◔':35, '◕':36, '○':37, 
@@ -27,39 +25,49 @@ colors = {
 }
 # '◌' = hidden
 
-def getch():
+
+def get_key():
   """
   Read a key press and return the result. Nothing is echoed to the console.
-  Note that on Windows a special function key press will return its keycode. `Control-C` cannot be read there.
-  On Unices pressing a special key will return its escape sequence.
+  Special keys (arrows) are translated on Windows and Linux.
   """
-  if msvcrt:
-    char = msvcrt.getch()
-    if char in (b'\000', b'\xe0'):
-      # special key -> need a second call to get keycode
-      char = msvcrt.getch()
-    return char
+  if sys.platform == "win32":
+    c = msvcrt.getwch()
+
+    # Sondertasten beginnen bei Windows mit \x00 oder \xe0
+    if c in ('\x00', '\xe0'):
+      c = msvcrt.getwch()
+      if c == "\x03":
+        raise KeyboardInterrupt      
+      
+      return {
+        'H': "UP",
+        'P': "DOWN",
+        'K': "LEFT",
+        'M': "RIGHT"
+      }.get(c, '')
+    return c
+  
   else:
-    stdin = sys.stdin.fileno()
-    old = termios.tcgetattr(stdin)
-    try:
-      tty.setraw(stdin)
-      char = sys.stdin.read(1)
-    finally:
-      termios.tcsetattr(stdin, termios.TCSADRAIN, old)
-      old = fcntl.fcntl(stdin, fcntl.F_GETFL)
-    try:
-      fcntl.fcntl(stdin, fcntl.F_SETFL, old | os.O_NONBLOCK)
-      try:
-        char += sys.stdin.read()
-      except [IOError, e]:
-        if e.errno == errno.EAGAIN:
-          pass  # there was no more than one char to read
-        else:
-          raise
-    finally:
-      fcntl.fcntl(stdin, fcntl.F_SETFL, old)
-    return char
+    # Linux / Unix
+    c = sys.stdin.read(1)
+
+    if c == "\x1b":
+      # Escape-Sequenz
+      c2 = sys.stdin.read(1)
+
+      if c2 == "[":
+        c3 = sys.stdin.read(1)
+        return {
+          'A': "UP",
+          'B': "DOWN",
+          'C': "RIGHT",
+          'D': "LEFT",
+        }.get(c3, '')
+        
+      return "ESC"
+    return c
+
 
 # define our clear function
 def clear():
@@ -83,6 +91,16 @@ def opener(file_path, open_mode, new_line):
   else:
     raise IOError("Error, unknown file extension: " + file_path)
 
+
+def removeprefix(text, prefix):
+  if text.startswith(prefix):
+    return text[len(prefix):]
+  return text
+
+def removesuffix(text, suffix):
+  if text.endswith(suffix):
+    return text[:-len(suffix)]
+  return text
 
 def mytrim2(line):
   # TODO: Wenn ASCII-Art entfernt wurde, dann sollten die normalen str.lstrip und str.rstrip Funktionen ausreichen
@@ -430,12 +448,12 @@ def print_page(all_pages, page_nr, sub_nr, do_extract, searchstr, file_names, fo
   if (sub_nr >= 0):
     if (do_extract):
       result, out_page = extract_text(page[subpages[sub_nr]], file_names, folder, page_nr, sub_nr, comment)
-      str = "\n".join(out_page)
+      out_str = "\n".join(out_page)
     else:
-      str = map(lambda x: replace_colors(x, True), page[subpages[sub_nr]])
-      str = "\n".join(str)
+      out_str = map(lambda x: replace_colors(x, True), page[subpages[sub_nr]])
+      out_str = "\n".join(out_str)
     if (searchstr == ""):
-      print(str)
+      print(out_str)
       if (do_extract):
         print("")
     else:
@@ -463,7 +481,7 @@ def do_search(all_pages, searchstr):
         print()
 
 # Funktion zum (Zwischen-)Speichern des aktuellen Ergebnisses
-def do_save(outlist, first_write):
+def do_save(outlist):
   with open("output.txt", "a", newline="", encoding="utf-8") as out_file:
     writer = csv.writer(out_file, delimiter='\t', quotechar='"', quoting=csv.QUOTE_MINIMAL, lineterminator='\r\n')
     if (first_write):
@@ -480,7 +498,7 @@ def save_table(outtable):
     writer.writeheader()
     for row in outtable:
       if (row):
-        for i in range(1, len(row["descs"])):
+        for i in range(1, len(row["descs"]) + 1):
           row["desc" + str(i)] = row["descs"][i-1]
         writer.writerow(row)
   print ("\n\nSaved to output2.csv.")
@@ -534,22 +552,26 @@ def main():
   all_files = []
   if (argument.endswith(".ttx") or argument.endswith(".txt") or argument.endswith(".ttx.gz") or argument.endswith(".txt.gz")):
     if ("/" in argument or os.sep in argument):
-      argument.removeprefix(folder + "/")
-      argument.removeprefix(folder + os.sep)
-      argument.removeprefix("rec/")
-      argument.removeprefix("rec" + os.sep)
+      argument = removeprefix(argument, folder + "/")
+      argument = removeprefix(argument, folder + os.sep)
+#      argument = removeprefix(argument, "rec/")
+#      argument = removeprefix(argument, "rec" + os.sep)
     all_files = [argument]
   else:
-    all_files = glob.glob("*.ttx*", root_dir=folder + "/rec")
+    root = os.getcwd()
+    os.chdir(os.path.join(root, folder, "rec"))
+    all_files = glob.glob("*.ttx*")
     if (len(all_files) == 0):
-      all_files = glob.glob("*.ttx*", root_dir=folder)
-      all_files.extend(glob.glob("*/*.ttx*", root_dir=folder))
-#    all_files = glob.glob("**/*.ttx*", root_dir=folder, recursive=False)
+      os.chdir(root, folder)
+      all_files = glob.glob("*.ttx*")
+      all_files.extend(glob.glob("*/*.ttx*"))
+#    all_files = glob.glob("**/*.ttx*", recursive=False)
     else:
-      folder = folder + "/rec"
+      folder = os.path.join(folder, "rec")
+    os.chdir(root)
 
 #  all_files.sort(key=lambda x: os.path.getsize(x), reverse=True)
-  all_files = [x.removesuffix(".gz") if x.endswith(".gz") else x for x in all_files]
+  all_files = [removesuffix(x, ".gz") for x in all_files]
   if (len(all_files) == 0):
     print("No teletext files (*.ttx, *.ttx.gz) found.")
     return
@@ -680,7 +702,7 @@ def main():
         print("----------------------------------------")
         print("\033[1m" + cur_name + "\033[0m")
         print("----------------------------------------")
-        if (answer == b'f'):
+        if (answer == "f"):
           do_search(all_pages, searchstr)
         else:
           subpage, result = print_page(all_pages, page, subpage, (mode==1), searchstr, file_names, folder, comment)
@@ -693,72 +715,72 @@ def main():
 
         print(f"Seitenzahl eingeben, oder <>, [Leer], [Enter], [z]urück / [f]inden / [c]omment / [e]dit / [s]peichern / [q]uit: ", end="", flush=True)
 
-        answer = b'\r' if (quietmode) else ""
+        answer = "\r" if (quietmode) else ""
         newpage = ""
         searchstr = ""
-        while (answer=='' or answer in [b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'\x08']):
-          if (answer == b'\x08'):  # Backspace
+        while (answer=="" or answer in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\x7f", "\x08"]):
+          if (answer == "\x7f" or answer == "\x08"):  # Backspace
             newpage = newpage[:-1]
             print("\b", end="", flush=True)
           elif (answer != ""):
-            newpage = newpage + str(answer, encoding="utf-8")
-            print(str(answer, encoding="utf-8"), end="", flush=True)
+            newpage = newpage + answer
+            print(answer, end="", flush=True)
           if (len(newpage) >= 3):
-            answer = b'\r'
+            answer = "\r"
           else:
-            answer = getch()
+            answer = get_key()
 
-        if (answer == b'\x03'):  # Strg + C
+        if (answer == "\x03"):  # Strg + C
           return
 
-        elif (answer == b'q'):
+        elif (answer == "q"):
           break
 
-        elif (answer == b'f'):
+        elif (answer == "f"):
           searchstr = input("\nSuche nach: ")
 
-        elif (answer == b'c'):
+        elif (answer == "c"):
           comment = input("\nKommentar eingeben: ")
 
-        elif (answer == b'e'):
+        elif (answer == "e"):
           os.system("notepad output.txt")
 
-        elif (answer == b's'):
-          do_save(outlist, first_write)
+        elif (answer == "s"):
+          do_save(outlist)
 
         clear()
 
-        if (answer == b' '):
+        if (answer == " "):
           mode = 1 if (mode==0) else 0
 
-        elif (answer == b'K'):  # Arrow left
+        elif (answer == "LEFT"):  # Arrow left
           subpage = subpage - 1
-        elif (answer == b'M'):  # Arrow right
+        elif (answer == "RIGHT"):  # Arrow right
           subpage = subpage + 1
 
-        elif (answer == b'H'):  # Arrow up
+        elif (answer == "UP"):  # Arrow up
           if (int(page) < 999):
             page = str(int(page) + 1)
           if (int(page) < 100):
             page = "100"
           subpage = 0
-        elif (answer == b'P'):  # Arrow down
+        elif (answer == "DOWN"):  # Arrow down
           if (int(page) >= 100):
             page = str(int(page) - 1)
           if (int(page) < 100):
             page = "0"
           subpage = 0
 
-        elif (answer == b'z' and i > 0):
+        elif (answer == "z" and i > 0):
           i = i - 2
           break
 
-        elif ((answer==b'\r' or answer==b'\n') and newpage != ""):
+        elif ((answer=="\r" or answer=="\n") and newpage != ""):
           page = newpage if (newpage != "0" and newpage != "000") else "100"
           subpage = 0
 
-        elif ((answer==b'\r' or answer==b'\n') or answer == b'n' or answer == b'c'):
-          if (answer == b'n'):
+        elif ((answer=="\r" or answer=="\n") or answer == "n" or answer == "c"):
+          if (answer == "n"):
             page = "0"
             subpage = 0
           if (page != "0" and page in all_pages):
@@ -766,7 +788,7 @@ def main():
           outlist.append([file_names, page, subpages[subpage] if (page != "0" and subpage >= 0) else 0, comment])
           break
 
-      if (answer == b'q'):
+      if (answer == "q"):
         break
 
     i = i + 1
@@ -774,7 +796,17 @@ def main():
   if (quietmode):
     save_table(outtable)
   else:
-    do_save(outlist, first_write)
+    do_save(outlist)
+
 
 if __name__ == "__main__":
-  main()
+  if sys.platform != "win32":
+    try:
+      tty.setcbreak(sys.stdin)
+      main()
+    except KeyboardInterrupt:
+      print("\n")
+    finally:
+      termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old_term)
+  else:
+    main()
