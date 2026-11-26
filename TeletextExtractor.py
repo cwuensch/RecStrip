@@ -140,7 +140,8 @@ def replace_colors(line, colorize_output):
     line = "".join(line)
 
     for old, new in colors.items():
-      line = line.replace(old, "%s\033[%dm%s" % ((old if (new<40) else ''), new, (old if (new>=40) else ''))) + "\033[0m"
+      line = line.replace(old, "%s\033[%dm%s" % ((old if (new<40) else ''), new, (old if (new>=40) else '')))
+    line = line + "\033[0m"
 
   last_c = ' '
   line = list(line)
@@ -457,7 +458,7 @@ def print_page(all_pages, page_nr, sub_nr, do_extract, searchstr, file_names, fo
       if (do_extract):
         print("")
     else:
-      print(re.sub(searchstr, r"\033[92m" + searchstr + r"\033[0m", replace_colors(str, False), flags=re.IGNORECASE))
+      print(re.sub(searchstr, r"\033[92m" + searchstr + r"\033[0m", replace_colors(out_str, False), flags=re.IGNORECASE))
   else:
     print (f"no data ({page_nr})")
   return(sub_nr, result)
