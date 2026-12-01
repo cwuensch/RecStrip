@@ -51,10 +51,12 @@ typedef enum
 
 #if defined(WIN32) || defined(_WIN32) 
   #define PATH_SEPARATOR '\\' 
-  #define fstat64 _fstat64
-  #define stat64 _stat64
-  #define fseeko64 _fseeki64
-  #define ftello64 _ftelli64
+  #if !defined(stat64)
+    #define stat64 _stat64
+    #define fstat64 _fstat64
+    #define fseeko64 _fseeki64
+    #define ftello64 _ftelli64
+  #endif
 //  #define fopen fopen_s
 //  #define strncpy strncpy_s
 //  #define sprintf sprintf_s

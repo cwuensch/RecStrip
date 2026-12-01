@@ -1659,10 +1659,8 @@ bool WriteAllTeletext(char *AbsOutFile)
             if (*c == 0 && j == 0)
             {
               foreground_color = COLOR_BLACK;
-              *c = (hold_mosaic==2) ? (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color] : ' ';
-              last_coltag = (hold_mosaic!=2) ? c : NULL;
-              if(hold_mosaic)  hold_mosaic = 1;
-//              last_c = ' ';
+              *c = ' ';
+              last_coltag = NULL;
             }
             else if ((*c <= 0x07) && ((foreground_color != (color_t) *c) || hold_mosaic==2))  // foreground color
             {
@@ -1681,7 +1679,7 @@ bool WriteAllTeletext(char *AbsOutFile)
               foreground_color = (color_t) *c;
               *c = (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color];
               if(last_coltag)  *last_coltag = ' ';
-              last_coltag = (hold_mosaic!=2) ? c : NULL;
+              last_coltag = (hold_mosaic!=2 || last_c==' ') ? c : NULL;
               if(hold_mosaic)  hold_mosaic = 1;
 //              last_c = ' ';
             }
@@ -1700,7 +1698,7 @@ bool WriteAllTeletext(char *AbsOutFile)
             }
             else if (*c == 0x1c)  // black background
             {
-              if ((background_color != COLOR_BLACK) || hold_mosaic==2)
+              if ((background_color != COLOR_BLACK) || (hold_mosaic==2 && last_c != ' '))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][COLOR_BLACK];
               else
                 *c = ' ';
@@ -1708,7 +1706,7 @@ bool WriteAllTeletext(char *AbsOutFile)
             }
             else if (*c == 0x1d)  // background color
             {
-              if ((out_of_box != TRUE) && ((background_color != foreground_color) || hold_mosaic==2))
+              if ((out_of_box != TRUE) && ((background_color != foreground_color) || (hold_mosaic==2 && last_c != ' ')))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][foreground_color];
               else
                 *c = ' ';
@@ -1725,13 +1723,13 @@ bool WriteAllTeletext(char *AbsOutFile)
             }
             else if (*c == 0x0b)  // box start
             {
-              if ((out_of_box == TRUE) && ((background_color != COLOR_BLACK) || hold_mosaic==2))
+              if ((out_of_box == TRUE) && ((background_color != COLOR_BLACK) || (hold_mosaic==2 && last_c != ' ')))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][background_color];
               out_of_box = FALSE;
             }
             else if (*c == 0x0a && (*(c+1) != 0x0a))  // box end
             {
-              if ((out_of_box == FALSE) && ((background_color != COLOR_BLACK) || hold_mosaic==2))
+              if ((out_of_box == FALSE) && ((background_color != COLOR_BLACK) || (hold_mosaic==2 && last_c != ' ')))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][COLOR_BLACK];
               else
                 *c = ' ';
