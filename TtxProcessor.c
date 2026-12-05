@@ -1568,9 +1568,10 @@ void ProcessTtxPacket(tTSPacket *Packet)
   TRACEEXIT;
 }
 
+// Achtung! Verändert den Puffer -> nur einmal aufrufen!
 bool WriteAllTeletext(char *AbsOutFile)
 {
-  uint16_t line[41];
+//  uint16_t line[41];  // als Puffer verwenden?
   int p, s, i, j, col_stop;
   uint16_t *c, *last_coltag, last_c;
   color_t foreground_color, background_color;
@@ -1578,7 +1579,7 @@ bool WriteAllTeletext(char *AbsOutFile)
   FILE *f = fopen(AbsOutFile, "wb");
   if(!f) return FALSE;
 
-  memset(line, 0, sizeof(line));
+//  memset(line, 0, sizeof(line));
   for (p = 0; p < 800; p++)
   {
     // Anzahl Subpages ermitteln
@@ -1586,31 +1587,36 @@ bool WriteAllTeletext(char *AbsOutFile)
 
     for (s = 0; s < NRSUBPAGES; s++)
     {
-      teletext_text_t *page = &page_buffer_all[page_map[p].subpages[s]];
       bool empty_page = TRUE;
       if (page_map[p].subpages[s] >= 0)
+      {
+        teletext_text_t *page = &page_buffer_all[page_map[p].subpages[s]];
         for (i = 1; i < 25 && empty_page; i++)
           for (j = 0; j < 40; j++)
             if((page->text[i][j] > 0x20) && (page->text[i][j] != 0x2370))  { empty_page = FALSE; break; }
+      }
       if(!empty_page) nr_subpages++;
     }
 
     // alle Subpages ausgeben
     for (s = 0; s < NRSUBPAGES; s++)
     {
-      teletext_text_t *page = &page_buffer_all[page_map[p].subpages[s]];
       bool empty_page = TRUE, double_height = FALSE;
+      teletext_text_t *page;
 
       // Check for empty page
       if (page_map[p].subpages[s] >= 0)
-        for (i = 0; i < 25 && empty_page; i++)
+      {
+        page = &page_buffer_all[page_map[p].subpages[s]];
+        for (i = 1; i < 25 && empty_page; i++)
           for (j = 0; j < 40; j++)
             if((page->text[i][j] > 0x20) && (page->text[i][j] != 0x2370))  { empty_page = FALSE; break; }
+      }
       if(empty_page) continue;
 
       if(empty_file) empty_file = FALSE;
       fprintf(f, "----------------------------------------\r\n");
-      fprintf(f, ((nr_subpages <= 1) ? "[%03hu]\r\n" : "[%03hu] (%d/%d)\r\n"), p+100, s, nr_subpages);
+      fprintf(f, ((nr_subpages <= 1) ? "[%03d]\r\n" : "[%03d] (%d/%d)\r\n"), p+100, s, nr_subpages);
 
 /*if (p == 83 && s == 1)
 {
@@ -1659,10 +1665,8 @@ bool WriteAllTeletext(char *AbsOutFile)
             if (*c == 0 && j == 0)
             {
               foreground_color = COLOR_BLACK;
-              *c = (hold_mosaic==2) ? (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color] : ' ';
-              last_coltag = (hold_mosaic!=2) ? c : NULL;
-              if(hold_mosaic)  hold_mosaic = 1;
-//              last_c = ' ';
+              *c = ' ';
+              last_coltag = NULL;
             }
             else if ((*c <= 0x07) && ((foreground_color != (color_t) *c) || hold_mosaic==2))  // foreground color
             {
@@ -1681,26 +1685,27 @@ bool WriteAllTeletext(char *AbsOutFile)
               foreground_color = (color_t) *c;
               *c = (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color];
               if(last_coltag)  *last_coltag = ' ';
-              last_coltag = (hold_mosaic!=2) ? c : NULL;
+              last_coltag = (hold_mosaic!=2 || last_c==' ') ? c : NULL;
               if(hold_mosaic)  hold_mosaic = 1;
-//              last_c = ' ';
+              last_c = ' ';  // laut Claude
             }
             else if (*c == 0x0d)  // double height
             {
               double_height = TRUE;
               *c = ' ';
+              last_c = ' ';  // laut Claude
             }
             else if ((*c >= 0x10 && *c <= 0x17) && (foreground_color != (color_t) (*c - 0x10)))  // mosaic foreground color
             {
               foreground_color = (color_t) (*c - 0x10);
               *c = (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color];
               if(last_coltag)  *last_coltag = ' ';
-              if(hold_mosaic)  hold_mosaic = 2;
-              last_coltag = c;
+              last_coltag = (hold_mosaic!=2 || last_c == ' ') ? c : NULL;
+              if(hold_mosaic)  hold_mosaic = 2;  // 2 = Hold und Mosaikmodus aktiv
             }
             else if (*c == 0x1c)  // black background
             {
-              if ((background_color != COLOR_BLACK) || hold_mosaic==2)
+              if ((background_color != COLOR_BLACK) || (hold_mosaic==2 && last_c != ' '))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][COLOR_BLACK];
               else
                 *c = ' ';
@@ -1708,30 +1713,30 @@ bool WriteAllTeletext(char *AbsOutFile)
             }
             else if (*c == 0x1d)  // background color
             {
-              if ((out_of_box != TRUE) && ((background_color != foreground_color) || hold_mosaic==2))
+              if ((out_of_box != TRUE) && ((background_color != foreground_color) || (hold_mosaic==2 && last_c != ' ')))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][foreground_color];
               else
                 *c = ' ';
               background_color = foreground_color;
 
-              if (last_coltag && hold_mosaic!=2)  // when [color][background][color] -> remove the first [color]
+/*              if (last_coltag && hold_mosaic!=2)  // when [color][background][color] -> remove the first [color]
               {
                 int k;
                 for (k = j-(int)(c-last_coltag)+1; k < 40; k++)
                   if(k!=j && page->text[i][k] != ' ') break;
                 if ((k >= 40) || (page->text[i][k] <= 0x07))
                   *last_coltag = ' ';
-              }
+              } */
             }
             else if (*c == 0x0b)  // box start
             {
-              if ((out_of_box == TRUE) && ((background_color != COLOR_BLACK) || hold_mosaic==2))
+              if ((out_of_box == TRUE) && ((background_color != COLOR_BLACK) || (hold_mosaic==2 && last_c != ' ')))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][background_color];
               out_of_box = FALSE;
             }
-            else if (*c == 0x0a && (*(c+1) != 0x0a))  // box end
+            else if (*c == 0x0a && ((j >= 39) || (*(c+1) != 0x0a)))  // box end
             {
-              if ((out_of_box == FALSE) && ((background_color != COLOR_BLACK) || hold_mosaic==2))
+              if ((out_of_box == FALSE) && ((background_color != COLOR_BLACK) || (hold_mosaic==2 && last_c != ' ')))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][COLOR_BLACK];
               else
                 *c = ' ';
@@ -1747,6 +1752,8 @@ bool WriteAllTeletext(char *AbsOutFile)
             {
               *c = 0x25c6;  // hold mosaic
               hold_mosaic = 2;
+if (!(hold_mosaic == 2))
+  printf("Assertion: Tri-state bool is invalid!\n");
             }
             else if (*c == 0x1f)
             {
@@ -1757,17 +1764,22 @@ bool WriteAllTeletext(char *AbsOutFile)
             }
             else 
             {
-              if(hold_mosaic == 2) *c = last_c;
+              if (hold_mosaic == 2)
+              {
+                *c = last_c;
+                if(last_c != ' ') last_coltag = NULL;
+              }
               else *c = ' ';
             }
           }
           else 
           {
-            last_c = (*c >= 0x2588) ? *c : ' ';
-            last_coltag = NULL;
+            if (*c >= 0x2588)   last_c = *c;
+            else if (*c == ' ') last_c = ' ';
+            if (*c != ' ')  last_coltag = NULL;
           }
         }
-        if(last_coltag && !hold_mosaic) *last_coltag = ' ';
+        if(last_coltag) *last_coltag = ' ';
 
         // Ende der Zeile ermitteln
         for (j = 39; j >= 0; j--)
@@ -1789,7 +1801,7 @@ bool WriteAllTeletext(char *AbsOutFile)
             ucs2_to_utf8(u, page->text[i][j]);
           else
             { u[0] = ' '; u[1] = '\0'; }
-          ret = ( fprintf(f, "%s", u) ) && ret;
+          ret = ( fprintf(f, "%s", u) > 0 ) && ret;
         }
         ret = ( fwrite("\r\n", 2, 1, f) == 1 ) && ret;
 
@@ -1808,7 +1820,7 @@ bool WriteAllTeletext(char *AbsOutFile)
                 ucs2_to_utf8(u, page->text[i][j]);
               else
                 { u[0] = ' '; u[1] = '\0'; }
-              ret = ( fprintf(f, "%s", u) ) && ret;
+              ret = ( fprintf(f, "%s", u) > 0 ) && ret;
             }
           }
           ret = ( fwrite("\r\n", 2, 1, f) == 1 ) && ret;
