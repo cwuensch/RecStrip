@@ -1575,7 +1575,7 @@ bool WriteAllTeletext(char *AbsOutFile)
   int p, s, i, j, col_stop;
   uint16_t *c, *last_coltag, last_c;
   color_t foreground_color, background_color;
-  bool mosaic_status, hold_mosaic, out_of_box, empty_file = TRUE, ret = TRUE;
+  bool mosaic_modus, hold_mosaic, out_of_box, empty_file = TRUE, ret = TRUE;
   FILE *f = fopen(AbsOutFile, "wb");
   if(!f) return FALSE;
 
@@ -1636,7 +1636,7 @@ bool WriteAllTeletext(char *AbsOutFile)
         foreground_color = COLOR_WHITE;
         background_color = COLOR_BLACK;
         out_of_box = -1;  // NA
-        mosaic_status = FALSE;  // FALSE = Alpha-Modus (Buchstaben), TRUE = Mosaik-Modus
+        mosaic_modus = FALSE;  // FALSE = Alpha-Modus (Buchstaben), TRUE = Mosaik-Modus
         hold_mosaic = FALSE;    // Hold Mosaic Modus aktiviert (0x1e, überlebt auch Alpha-Modus)
         last_coltag = NULL;
         last_c = ' ';
@@ -1667,22 +1667,25 @@ bool WriteAllTeletext(char *AbsOutFile)
             {
               foreground_color = COLOR_BLACK;
               *c = ' ';
-              last_coltag = NULL;
             }
-            else if ((*c <= 0x07) && ((foreground_color != (color_t) *c) || mosaic_status))  // foreground color (alpha)
+            else if ((*c <= 0x07) && ((foreground_color != (color_t) *c) || mosaic_modus))  // foreground color (alpha)
             {
-              if ((foreground_color != (color_t) *c) || hold_mosaic)
+              if ((foreground_color != (color_t) *c))  // falls hold_mosaic, dann auch mosaic_modus
               {
                 foreground_color = (color_t) *c;
                 *c = (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color];
                 if(last_coltag)  *last_coltag = ' ';
-                last_coltag = (!hold_mosaic || !mosaic_status || last_c == ' ') ? c : NULL;
+                last_coltag = (!hold_mosaic || !mosaic_modus || last_c == ' ') ? c : NULL;
               }
               else
-                *c = ' ';  // gleiche Farbe, nur Moduswechsel: kein Symbol nötig
-
-              mosaic_status = FALSE;
-              last_c = ' ';  // Moduswechsel setzt das gehaltene Zeichen zurück
+              {
+                if (hold_mosaic && mosaic_modus && last_c != ' ')
+                  { *c = last_c; last_coltag = NULL; }
+                else
+                  *c = ' ';  // gleiche Farbe, nur Moduswechsel: kein Symbol nötig
+              }
+              if(mosaic_modus)  last_c = ' ';  // Moduswechsel setzt das gehaltene Zeichen zurück
+              mosaic_modus = FALSE;
             }
             else if (*c == 0x0d)  // double height
             {
@@ -1690,23 +1693,26 @@ bool WriteAllTeletext(char *AbsOutFile)
               *c = ' ';
               last_c = ' ';  // Größenwechsel setzt das gehaltene Zeichen zurück
             }
-            else if ((*c >= 0x10 && *c <= 0x17) && ((foreground_color != (color_t) (*c - 0x10)) || !mosaic_status))  // mosaic foreground color
+            else if ((*c >= 0x10 && *c <= 0x17) && ((foreground_color != (color_t) (*c - 0x10)) || !mosaic_modus))  // mosaic foreground color
             {
               if (foreground_color != (color_t) (*c - 0x10))
               {
                 foreground_color = (color_t) (*c - 0x10);
                 *c = (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color];
                 if(last_coltag)  *last_coltag = ' ';
-                last_coltag = (!hold_mosaic || !mosaic_status || last_c == ' ') ? c : NULL;
+                last_coltag = (!hold_mosaic || !mosaic_modus || last_c == ' ') ? c : NULL;
+                mosaic_modus = TRUE;
               }
               else
+              {
                 *c = ' ';  // gleiche Farbe, nur Moduswechsel: kein Symbol nötig
-
-              mosaic_status = TRUE;
+                mosaic_modus = TRUE;
+                continue;
+              }
             }
             else if (*c == 0x1c)  // black background
             {
-              if ((background_color != COLOR_BLACK) || (hold_mosaic && mosaic_status && last_c != ' '))
+              if (background_color != COLOR_BLACK)
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][COLOR_BLACK];
               else
                 *c = ' ';
@@ -1714,30 +1720,23 @@ bool WriteAllTeletext(char *AbsOutFile)
             }
             else if (*c == 0x1d)  // background color
             {
-              if ((out_of_box != TRUE) && ((background_color != foreground_color) || (hold_mosaic && mosaic_status && last_c != ' ')))
+              if ((out_of_box != TRUE) && (background_color != foreground_color))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][foreground_color];
               else
                 *c = ' ';
               background_color = foreground_color;
-
-/*              if (last_coltag && (!hold_mosaic || !mosaic_status))  // when [color][background][color] -> remove the first [color]
-              {
-                int k;
-                for (k = j-(int)(c-last_coltag)+1; k < 40; k++)
-                  if(k!=j && page->text[i][k] != ' ') break;
-                if ((k >= 40) || (page->text[i][k] <= 0x07))
-                  *last_coltag = ' ';
-              } */
             }
             else if (*c == 0x0b)  // box start
             {
-              if ((out_of_box == TRUE) && ((background_color != COLOR_BLACK) || (hold_mosaic && mosaic_status && last_c != ' ')))
+              if ((out_of_box == TRUE) && (background_color != COLOR_BLACK))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][background_color];
+              else
+                *c = ' ';
               out_of_box = FALSE;
             }
             else if (*c == 0x0a && ((j >= 39) || (*(c+1) != 0x0a)))  // box end
             {
-              if ((out_of_box == FALSE) && ((background_color != COLOR_BLACK) || (hold_mosaic && mosaic_status && last_c != ' ')))
+              if ((out_of_box == FALSE) && (background_color != COLOR_BLACK))
                 *c = (uint16_t) TTXT_COLORSYMBOLS[1][COLOR_BLACK];
               else
                 *c = ' ';
@@ -1762,18 +1761,17 @@ bool WriteAllTeletext(char *AbsOutFile)
               last_c = ' ';
             }
             else 
+              *c = ' ';
+
+            if (hold_mosaic && mosaic_modus && *c == ' ')
             {
-              if (hold_mosaic && mosaic_status)
-              {
-                *c = last_c;
-                if(last_c != ' ') last_coltag = NULL;
-              }
-              else *c = ' ';
+              *c = last_c;
+              if(last_c != ' ') last_coltag = NULL;
             }
           }
           else 
           {
-            if (mosaic_status)  // gehaltenes Zeichen nur im Mosaikmodus aktualisieren
+            if (mosaic_modus)  // gehaltenes Zeichen nur im Mosaikmodus aktualisieren
             {
               if (*c >= 0x2588)   last_c = *c;   // Mosaikzeichen
               else if (*c == ' ') last_c = ' ';  // leeres Mosaik
