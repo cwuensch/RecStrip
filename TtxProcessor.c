@@ -1573,7 +1573,7 @@ bool WriteAllTeletext(char *AbsOutFile)
 {
 //  uint16_t line[41];  // als Puffer verwenden?
   int p, s, i, j, col_stop;
-  uint16_t *c, *last_coltag, last_c;
+  uint16_t *c, *last_coltag, last_coltag_hold, last_c;
   color_t foreground_color, background_color;
   bool mosaic_modus, hold_mosaic, out_of_box, empty_file = TRUE, ret = TRUE;
   FILE *f = fopen(AbsOutFile, "wb");
@@ -1639,6 +1639,7 @@ bool WriteAllTeletext(char *AbsOutFile)
         mosaic_modus = FALSE;  // FALSE = Alpha-Modus (Buchstaben), TRUE = Mosaik-Modus
         hold_mosaic = FALSE;    // Hold Mosaic Modus aktiviert (0x1e, überlebt auch Alpha-Modus)
         last_coltag = NULL;
+        last_coltag_hold = ' ';  // Ersatzzeichen, falls last_coltag entfernt wird
         last_c = ' ';
         col_stop = 0;
 
@@ -1670,21 +1671,22 @@ bool WriteAllTeletext(char *AbsOutFile)
             }
             else if ((*c <= 0x07) && ((foreground_color != (color_t) *c) || mosaic_modus))  // foreground color (alpha)
             {
-              if ((foreground_color != (color_t) *c))  // falls hold_mosaic, dann auch mosaic_modus
+              if (foreground_color != (color_t) *c)  // falls hold_mosaic, dann auch mosaic_modus
               {
                 foreground_color = (color_t) *c;
                 *c = (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color];
-                if(last_coltag)  *last_coltag = ' ';
-                last_coltag = (!hold_mosaic || !mosaic_modus || last_c == ' ') ? c : NULL;
+                if(last_coltag)  *last_coltag = last_coltag_hold;
+                last_coltag = c;
+                last_coltag_hold = (hold_mosaic && mosaic_modus) ? last_c : ' ';  // bei aktivem Hold steht hier sonst das gehaltene Zeichen
+              }
+              else if (hold_mosaic && mosaic_modus && last_c != ' ')
+              {
+                *c = last_c; last_coltag = NULL;
               }
               else
-              {
-                if (hold_mosaic && mosaic_modus && last_c != ' ')
-                  { *c = last_c; last_coltag = NULL; }
-                else
-                  *c = ' ';  // gleiche Farbe, nur Moduswechsel: kein Symbol nötig
-              }
-              if(mosaic_modus)  last_c = ' ';  // Moduswechsel setzt das gehaltene Zeichen zurück
+                *c = ' ';  // gleiche Farbe, nur Moduswechsel: kein Symbol nötig
+
+              if (mosaic_modus)  last_c = ' ';  // Moduswechsel setzt das gehaltene Zeichen zurück
               mosaic_modus = FALSE;
             }
             else if (*c == 0x0d)  // double height
@@ -1699,13 +1701,15 @@ bool WriteAllTeletext(char *AbsOutFile)
               {
                 foreground_color = (color_t) (*c - 0x10);
                 *c = (uint16_t) TTXT_COLORSYMBOLS[0][foreground_color];
-                if(last_coltag)  *last_coltag = ' ';
-                last_coltag = (!hold_mosaic || !mosaic_modus || last_c == ' ') ? c : NULL;
+                if(last_coltag)  *last_coltag = last_coltag_hold;
+                last_coltag = c;
+                last_coltag_hold = (hold_mosaic && mosaic_modus) ? last_c : ' ';  // bei aktivem Hold steht hier sonst das gehaltene Zeichen
                 mosaic_modus = TRUE;
               }
               else
               {
                 *c = ' ';  // gleiche Farbe, nur Moduswechsel: kein Symbol nötig
+                last_c = ' ';  // Moduswechsel setzt das gehaltene Zeichen zurück
                 mosaic_modus = TRUE;
                 continue;
               }
@@ -1780,7 +1784,7 @@ bool WriteAllTeletext(char *AbsOutFile)
             if (*c != ' ')  last_coltag = NULL;
           }
         }
-        if(last_coltag) *last_coltag = ' ';
+        if(last_coltag) *last_coltag = last_coltag_hold;
 
         // Ende der Zeile ermitteln
         for (j = 39; j >= 0; j--)
